@@ -611,6 +611,43 @@ AllocateWindow (KERNEL *Kernel, UINT64 WindowSize, EFI_PHYSICAL_ADDRESS *Address
   return Status;
 }
 
+// Numeric boot-arg helper: "name=<dec|0xhex>" -> value, else Default.
+STATIC
+UINT64
+DarwinArgNumberU64 (
+  CONST CHAR8  *CommandLine,
+  CONST CHAR8  *Name,
+  UINT64        Default
+  )
+{
+  UINTN        Index;
+  UINTN        NameLength;
+  UINT64       Value;
+  CONST CHAR8  *Hit;
+  UINT8        Digit;
+
+  if (CommandLine == NULL) { return Default; }
+  NameLength = AsciiStrLen (Name);
+  for (Index = 0; CommandLine[Index] != '\0'; Index++) {
+    if (AsciiStrnCmp (CommandLine + Index, Name, NameLength) != 0) { continue; }
+    Hit = CommandLine + Index + NameLength;
+    Value = 0;
+    if ((Hit[0] == '0') && ((Hit[1] == 'x') || (Hit[1] == 'X'))) {
+      for (Hit += 2; ; Hit++) {
+        if ((*Hit >= '0') && (*Hit <= '9')) { Digit = (UINT8)(*Hit - '0'); }
+        else if ((*Hit >= 'a') && (*Hit <= 'f')) { Digit = (UINT8)(*Hit - 'a' + 10); }
+        else if ((*Hit >= 'A') && (*Hit <= 'F')) { Digit = (UINT8)(*Hit - 'A' + 10); }
+        else { break; }
+        Value = (Value << 4) | Digit;
+      }
+    } else {
+      for (; (*Hit >= '0') && (*Hit <= '9'); Hit++) { Value = Value * 10 + (UINT64)(*Hit - '0'); }
+    }
+    return Value;
+  }
+  return Default;
+}
+
 // The window of a kernel that accepts excluded ranges (MemoryWindow.h): the start with the most usable memory
 // inside WindowSize bytes. Only the head is allocated. The rest of the window is whatever the final memory map
 // leaves usable, so the firmware keeps the memory it needs until ExitBootServices.
@@ -1303,12 +1340,25 @@ Boot (
     Allocated = WindowSize;
   } else {
     UINT64  ConfigWindowSize;
+    UINT64  ForcedWindowMb;
+    UINT64  ForcedFloorMb;
 
     // Own the conventional RAM from the start of the first 32 MiB L2 block while keeping
     // the kernel loaded at its matching offset within that block. XNU's start.s and
     // arm_vm_prot_finalize() release the leading prefix back to the VM after startup.
     HeadPrefix = Kernel.Base & (BLOCK_SIZE - 1);
     ConfigWindowSize = WindowSize;
+    ForcedWindowMb = DarwinArgNumberU64 (CommandLine, "window-force-mb=", 0);
+    ForcedFloorMb = DarwinArgNumberU64 (CommandLine, "window-floor-mb=", 0);
+    if ((ForcedFloorMb >= 64) && (ForcedFloorMb <= 65536)) {
+      WindowFloor = ForcedFloorMb * 0x100000ULL;
+      Print (L"DARWINBOOT: window floor forced 0x%lx MB\n", ForcedFloorMb);
+    }
+    if ((ForcedWindowMb >= 64) && (ForcedWindowMb <= 32768)) {
+      WindowSize = ForcedWindowMb * 0x100000ULL;
+      Print (L"DARWINBOOT: window size forced 0x%lx MB (config 0x%lx)\n",
+             ForcedWindowMb, (UINT64)ConfigWindowSize);
+    }
     if (!DarwinBootArgDisabled (CommandLine, "window-auto=0")) {
       EFI_MEMORY_DESCRIPTOR  *AutoMap;
       UINTN                  AutoCap;
@@ -1599,6 +1649,16 @@ Boot (
   }
   DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
   DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green square in the bottom-right\ncorner marks the loader handoff before the kernel branch.\n"));
+  {
+    UINT64  StallMs;
+
+    StallMs = DarwinArgNumberU64 (CommandLine, "boot-stall-ms=", 0);
+    if (StallMs >= 1000) {
+      if (StallMs > 60000) { StallMs = 60000; }
+      Print (L"DARWINBOOT: holding the screen for %lu ms\n", StallMs);
+      gBS->Stall ((UINTN)(StallMs * 1000));
+    }
+  }
   DarwinShengPreEbsHandoff (CommandLine);
   for (Attempt = 0; Attempt < 3; Attempt++) {
     MapSize = Capacity;
