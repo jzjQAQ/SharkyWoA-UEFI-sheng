@@ -1649,6 +1649,18 @@ Boot (
   }
   DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
   DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green square in the bottom-right\ncorner marks the loader handoff before the kernel branch.\n"));
+  Print (L"\nDARWINBOOT: wbase pa 0x%lx  kernel va 0x%lx  kernel pa 0x%lx  vbase 0x%lx  prefix 0x%lx\n",
+         Address, Kernel.Base, Address + HeadPrefix, Args->VirtualBase, HeadPrefix);
+  Print (L"DARWINBOOT: entry pa 0x%lx  args pa 0x%lx  window 0x%lx  usable 0x%lx  excluded %lu\n",
+         EntryAddress, ArgsAddress, (UINT64)WindowSize, Args->MemorySizeActual, (UINT64)ExcludedCount);
+  Print (L"DARWINBOOT: entry words %08x %08x %08x %08x\n",
+         ReadUnaligned32 ((CONST UINT32 *)(UINTN)(EntryAddress)),
+         ReadUnaligned32 ((CONST UINT32 *)(UINTN)(EntryAddress + 4)),
+         ReadUnaligned32 ((CONST UINT32 *)(UINTN)(EntryAddress + 8)),
+         ReadUnaligned32 ((CONST UINT32 *)(UINTN)(EntryAddress + 12)));
+  Print (L"DARWINBOOT: EL%lu SCTLR 0x%lx TCR 0x%lx MMFR0 0x%lx PFR0 0x%lx\n",
+         DarwinCurrentEl () >> 2, READ_SYSREG (sctlr_el1), READ_SYSREG (tcr_el1),
+         READ_SYSREG (id_aa64mmfr0_el1), READ_SYSREG (id_aa64pfr0_el1));
   {
     UINT64  StallMs;
 
